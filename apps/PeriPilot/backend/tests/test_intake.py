@@ -146,7 +146,7 @@ def test_a_law_too_weak_for_the_deformation_is_named_and_can_be_replaced(tmp_pat
     kept = dk.load(intake.repair(tmp_path / "s/input.yaml", tmp_path / "r1")["deck"])
     assert next(iter(kept["Materials"].values()))["Material Model"] == "Elastic"          # never changed unasked
     r = intake.repair(tmp_path / "s/input.yaml", tmp_path / "r2", (f[0]["fix"]["id"],))
-    assert next(iter(dk.load(r["deck"])["Materials"].values()))["Material Model"] == "Elastic Correspondence"
+    assert next(iter(dk.load(r["deck"])["Materials"].values()))["Material Model"] == "Elastic Bond Associated Correspondence"
     assert r["audit"]["ok"] and not [x for x in r["audit"]["findings"] if x["code"] == "large"]
 
 

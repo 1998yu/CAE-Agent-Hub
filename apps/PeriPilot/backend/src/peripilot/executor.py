@@ -78,7 +78,8 @@ DECOMPOSITION_ABORT = r"PDNEIGH.*NeighborhoodList|UTILITIES.*constructFrameSet"
 
 E_PATTERNS = [   # first match wins; order = most specific first
     ("E4", r"std::bad_alloc|out of memory|Cannot allocate memory|Killed|exited on signal 9|TIMEOUT"),
-    ("E3", r"\b(nan|NaN|inf)\b.*(displacement|force|time step)|NaN detected|diverg"),
+    ("E3", r"\b(nan|NaN|inf)\b.*(displacement|force|time step)|NaN detected|diverg|"
+           r"failed to (?:compute rotation tensor|invert deformation gradient|compute shape tensor)"),
     ("E2", r"Parser failure|does not exist\s*$|in the parameter \(sub\)list|Unrecognized|Throw test that evaluated|"
            r"Teuchos::Exceptions|InvalidParameter|yaml-cpp|ParserException|Error reading"),
     ("E1", r"command not found|No such file or directory|error while loading shared libraries|not enough slots|"
@@ -177,15 +178,30 @@ def _wait(run_dir: Path, poll: float = 0.5) -> dict:
         time.sleep(poll)
 
 
+DEAD = re.compile(rb"\*\*\*\* Error|Throw test that evaluated|terminate called|Terminate test that evaluated")
+DEAD_GRACE_S = 60.0             # a rank that threw is given this long to bring the others down
+
+
 def _tool(args: list[str], cwd: Path, log, timeout_s: float) -> int | None:
+    """Exit code, or None after a timeout. If one MPI rank throws, the others can wait for it for ever: such a run is
+    stopped DEAD_GRACE_S after the error appears in the log."""
     p = subprocess.Popen([str(config.SOURCE_ENV), *args], cwd=cwd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
                          env={**os.environ, **RUN_ENV})
-    try:
-        return p.wait(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGKILL)
-        p.wait()
-        return None
+    end, seen, path = time.monotonic() + timeout_s, None, Path(log.name)
+    while True:
+        try:
+            return p.wait(timeout=max(.001, min(5.0, end - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            pass
+        now = time.monotonic()
+        if seen is None:
+            with open(path, "rb") as f:
+                f.seek(max(0, path.stat().st_size - 200_000))
+                seen = now if DEAD.search(f.read()) else None
+        if now >= end or (seen is not None and now - seen > DEAD_GRACE_S):
+            os.killpg(p.pid, signal.SIGKILL)
+            code = p.wait()
+            return None if now >= end else code
 
 
 def _worker(run_dir: Path) -> None:
